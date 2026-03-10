@@ -160,7 +160,86 @@ describe("token-sale", async () => {
       );
       console.log("Supply cap limit correctly enforced");
     }
-  });
+    });
 
+    it("allows the admin to withdraw funds from treasury", async () => {
+    const initialAdminBalance = await connection.getBalance(adminKp.publicKey);
+    const initialTreasuryBalance = await connection.getBalance(treasuryPda);
+
+    console.log("Initial treasury balance:", lamportsToSol(initialTreasuryBalance), "SOL");
+    console.log("Initial admin balance:", lamportsToSol(initialAdminBalance), "SOL");
+
+    assert.isAbove(
+      initialTreasuryBalance,
+      0,
+      "Treasury should have funds from previous tests"
+    );
+
+    const amountToWithdraw = new anchor.BN(Math.floor(initialTreasuryBalance / 2)); // Withdraw half of the treasury balance
+
+    try {
+      const tx = await program.methods
+        .withdrawFunds(amountToWithdraw)
+        .accountsStrict
+        ({
+          admin: adminKp.publicKey,
+          adminConfig: adminConfigKp.publicKey,
+          treasury: treasuryPda,
+          systemProgram: anchor.web3.SystemProgram.programId,
+        })
+        .rpc();
+      console.log("withdrawFunds tx:", tx);
+
+      const newAdminBalance = await connection.getBalance(adminKp.publicKey);
+      const newTreasuryBalance = await connection.getBalance(treasuryPda);
+
+      console.log("New treasury balance:", lamportsToSol(newTreasuryBalance), "SOL");
+      console.log("New admin balance:", lamportsToSol(newAdminBalance), "SOL");
+
+      assert.approximately(
+        initialTreasuryBalance - newTreasuryBalance,
+        Number(amountToWithdraw),
+        10000,
+        "Treasury balance did not decrease by approximately the correct amount"
+      );
+
+      assert.isTrue(
+        newAdminBalance > initialAdminBalance,
+        "Admin balance did not increase after withdrawal"
+      );
+    } catch (error) {
+      console.error("Error in withdraw test:", error);
+      throw error;
+    }
+    });
+
+    it("prevents non-admins from withdrawing funds", async () => {
+    const nonAdminKeypair = web3.Keypair.generate();
+
+    const amountToWithdraw = new anchor.BN(1e8);
+
+    try {
+      await program.methods
+        .withdrawFunds(amountToWithdraw)
+        .accountsStrict({
+          admin: nonAdminKeypair.publicKey,
+          adminConfig: adminConfigKp.publicKey,
+          treasury: treasuryPda,
+          systemProgram: anchor.web3.SystemProgram.programId,
+        })
+        .signers([nonAdminKeypair])
+        .rpc();
+
+      assert.fail("Non-admin was able to withdraw funds, but should be prohibited");
+    } catch (error) {
+      console.log("Expected error occurred:", error.toString().substring(0, 150) + "...");
+      assert.include(
+        error.toString(),
+        "UnauthorizedAccess",
+        "Expected unauthorized access error not received"
+      );
+      console.log("Non-admin withdrawal was correctly rejected");
+    }
+    });
 });
 
